@@ -1246,6 +1246,10 @@ retry:
 	return &jc_gamepad;
 }
 
+#define JC_FAST_RETRY_MS        250
+#define JC_FAST_RETRY_WINDOW_MS 6000
+static u32 _jc_init_time = 0;
+
 static void _jc_conn_init(jc_dev_t *jc)
 {
 	if (!jc->detected)
@@ -1404,11 +1408,17 @@ static void _jc_conn_init(jc_dev_t *jc)
 
 out:
 		jc->last_received_time = get_tmr_ms();
+
+		if (!jc->sio_mode && jc->state < JC_STATE_HID_CONN &&
+			((u32)get_tmr_ms() - _jc_init_time) < JC_FAST_RETRY_WINDOW_MS)
+			jc->last_received_time -= 1800 - JC_FAST_RETRY_MS;
 	}
 }
 
 void jc_init_hw()
 {
+	_jc_init_time = get_tmr_ms();
+
 	jc_l.uart = UART_C;
 	jc_r.uart = UART_B;
 

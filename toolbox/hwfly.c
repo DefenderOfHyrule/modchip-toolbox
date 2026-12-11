@@ -420,7 +420,7 @@ void hwfly_update_fw()
 			gfx_printf("New version %d.%d.%d found.\nPress Power to update or VOL to exit..\n", version_print >> 16, (version_print >> 8) & 0xFF, version_print & 0xFF);
 
 		msleep(500);
-		uint32_t btn = btn_wait();
+		uint32_t btn = btn_wait_with_jc();
 		if (btn & (BTN_VOL_UP | BTN_VOL_DOWN))
 		{
 			f_close(&fp);

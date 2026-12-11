@@ -22,6 +22,8 @@ This functionality being the following:
 - Reset training data,
 - Original hwfly_toolbox functionality in its own separate sub menu,
 - Horizontally rendered UI instead of vertical (portrait),
+- Flash full `firmware.uf2` images,
+- Faster Joy-Con startup; no per-keypress warm-up delay anymore,
 - Navigation using the face buttons of joycons/the Switch lite (in addition to volume buttons + power),
 - Up to date hekate BDK (6.5.1).
 
@@ -35,6 +37,17 @@ There is no complicated process of compiling Modchip Toolbox.
 
 The final payload will be stored in `/output/modchip_toolbox.bin`.
 
+`make` also builds the RP2040 flasher used by the full flash feature and embeds it in the payload. That requres
+`cmake`, `python3`, `git` and `arm-none-eabi-gcc`.
+
+If you'd like to solely rebuild the flasher, run `make flasher` instead.
+
 ## Credits
 
 Besides my own efforts, credit also goes to [auggeythecat](https://github.com/auggeythecat) for a providing some thought while I was brainstorming :P.
+
+## Full flash of the RP2040 (busk + usk) from firmware.uf2
+
+Picofly Options > *Full flash (firmware.uf2)* rewrites the whole RP2040 flash, including the busk bootloader.
+Put the release `firmware.uf2` in the root of the SD card and run it; the payload is self-contained
+(the flasher firmware is built and embedded by `make`).

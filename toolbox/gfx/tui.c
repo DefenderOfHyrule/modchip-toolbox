@@ -19,6 +19,7 @@
 
 #include "tui.h"
 #include "../config.h"
+#include "../input.h"
 #include <input/joycon.h>
 #include <string.h>
 
@@ -34,69 +35,50 @@ extern hekate_config h_cfg;
  *   D-pad down / right / ZR -> BTN_VOL_DOWN
  *   A / B / + / -           -> BTN_POWER
  */
+#define BTN_REPRIME_MS 1000
+#define BTN_RECONNECT_MS 1700
+
 u8 btn_wait_with_jc()
 {
-	// current hardware button state to detect release.
-	u8 prev_hw = btn_read();
+	static input_state_t state;
+	static input_sticks_t sticks;
+	static bool started = false;
+	static u32 last_ms = 0;
 
-	u8 hw;
-	bool pwr_held = (prev_hw & BTN_POWER) != 0;
+	jc_gamepad_rpt_t *jc;
 
-	for (u32 i = 0; i < 8; i++)
+	u32 gap = (u32)(get_tmr_ms() - last_ms);
+	if (!started || gap > BTN_REPRIME_MS)
 	{
-		joycon_poll();
-		msleep(20);
+		if (!started)
+			input_sticks_reset(&sticks);
+
+		if (!started || gap > BTN_RECONNECT_MS)
+		{
+			for (u32 i = 0; i < 3; i++)
+			{
+				joycon_poll();
+				msleep(20);
+			}
+		}
+		jc = joycon_poll();
+		input_prime(&state, input_mask(btn_read(), jc, &sticks));
+		started = true;
 	}
 
-	do
+	while (true)
 	{
-		hw = btn_read();
-		if (!(hw & BTN_POWER) && pwr_held)
-			pwr_held = false;
-		else if (pwr_held)
-			hw &= ~BTN_POWER;
+		jc = joycon_poll();
+		input_event_t event = input_step(&state, input_mask(btn_read(), jc, &sticks), (u32)get_tmr_ms());
 
-		jc_gamepad_rpt_t *jc = joycon_poll();
-		if (jc)
+		if (event != IN_NONE)
 		{
-			u8 jc_btns = 0;
-
-			// D-pad up/left/ZL -> VOL_UP
-			if (jc->up || jc->left || jc->zl)
-				jc_btns |= BTN_VOL_UP;
-
-			// D-pad down/right/ZR -> VOL_DOWN
-			if (jc->down || jc->right || jc->zr)
-				jc_btns |= BTN_VOL_DOWN;
-
-			// A / B / + / - -> POWER (select)
-			if (jc->a || jc->b || jc->plus || jc->minus)
-				jc_btns |= BTN_POWER;
-
-			if (jc_btns)
-			{
-				// wait for release before returning.
-				while (true)
-				{
-					msleep(20);
-					jc = joycon_poll();
-					if (!jc)
-						break;
-					bool still_held = false;
-					if ((jc_btns & BTN_VOL_UP)   && (jc->up || jc->left || jc->zl)) still_held = true;
-					if ((jc_btns & BTN_VOL_DOWN) && (jc->down || jc->right || jc->zr)) still_held = true;
-					if ((jc_btns & BTN_POWER)    && (jc->a || jc->b || jc->plus || jc->minus)) still_held = true;
-					if (!still_held)
-						break;
-				}
-				return jc_btns;
-			}
+			last_ms = (u32)get_tmr_ms();
+			return event == IN_UP ? BTN_VOL_UP : event == IN_DOWN ? BTN_VOL_DOWN : BTN_POWER;
 		}
 
 		msleep(10);
-	} while (prev_hw == hw);
-
-	return hw;
+	}
 }
 
 void tui_sbar(bool force_update)
@@ -233,7 +215,7 @@ void *tui_do_menu(menu_t *menu)
 
 		// print errors, help and battery status.
 		gfx_con_setpos(0, 672);
-		gfx_printf("%k VOL or DPAD Up/Down: Move up/down\n PWR or A/B: Select option%k", 0xFF555555, 0xFFCCCCCC);
+		gfx_printf("%k VOL, DPAD or stick Up/Down: Move (hold to scroll)\n PWR or A/B: Select option%k", 0xFF555555, 0xFFCCCCCC);
 
 		display_backlight_brightness(h_cfg.backlight, 1000);
 

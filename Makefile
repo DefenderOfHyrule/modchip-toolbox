@@ -20,13 +20,18 @@ BDKDIR := bdk
 BDKINC := -I./$(BDKDIR)
 VPATH = $(dir ./$(SOURCEDIR)/) $(dir $(wildcard ./$(SOURCEDIR)/*/)) $(dir $(wildcard ./$(SOURCEDIR)/*/*/))
 VPATH += $(dir $(wildcard ./$(BDKDIR)/)) $(dir $(wildcard ./$(BDKDIR)/*/)) $(dir $(wildcard ./$(BDKDIR)/*/*/))
-VERSION := v1.0.3
+VERSION := v1.0.4
+
+PYTHON ?= python3
+FLASHER_BLOB := $(SOURCEDIR)/picofly_flasher_blob.c
+FLASHER_DEPS := $(filter-out flasher/usk,$(wildcard flasher/*)) $(wildcard flasher/usk/*) \
+	$(SOURCEDIR)/pf_common.c $(SOURCEDIR)/pf_common.h tools/flasher/build_flasher.py
 
 # Main and graphics.
 OBJS = $(addprefix $(BUILDDIR)/$(TARGET)/, \
 	start.o exception_handlers.o \
 	main.o heap.o \
-	gfx.o tui.o hwfly.o picofly.o \
+	gfx.o tui.o input.o hwfly.o picofly.o picofly_image.o pf_common.o picofly_flasher_blob.o \
 )
 
 # Hardware.
@@ -88,7 +93,7 @@ TOOLS := $(TOOLSLZ) $(TOOLSB2C)
 
 ################################################################################
 
-.PHONY: all clean $(MODULEDIRS) $(NYXDIR) $(LDRDIR) $(TOOLS)
+.PHONY: all clean flasher $(MODULEDIRS) $(NYXDIR) $(LDRDIR) $(TOOLS)
 
 all: $(TARGET).bin $(LDRDIR)
 	@echo "--------------------------------------"
@@ -110,6 +115,14 @@ $(TARGET).bin: $(BUILDDIR)/$(TARGET)/$(TARGET).elf
 $(BUILDDIR)/$(TARGET)/$(TARGET).elf: $(OBJS)
 	@$(CC) $(LDFLAGS) -T $(SOURCEDIR)/link.ld $^ -o $@
 	@echo "HWFLY Toolbox was built with the following flags:\nCFLAGS:  "$(CFLAGS)"\nLDFLAGS: "$(LDFLAGS)
+
+$(FLASHER_BLOB): $(FLASHER_DEPS)
+	@$(PYTHON) tools/flasher/build_flasher.py
+
+flasher:
+	@$(PYTHON) tools/flasher/build_flasher.py --force
+
+$(BUILDDIR)/$(TARGET)/picofly_flasher_blob.o: $(FLASHER_BLOB)
 
 $(BUILDDIR)/$(TARGET)/%.o: %.c
 	@echo Building $@

@@ -1,0 +1,4 @@
+flasher: 13896 bytes, crc32 0xd31a65ea
+inputs-sha256: 935f7c23683230913abefc0a46b88eb35e59efe8e4716e2315778456a012c2b2
+stamp: baf4977764e40611b9730bc7f4a57bcd1939b1d4551515cfab423b59d254a9a2
+built with: arm-none-eabi-gcc (devkitARM) 16.1.0, Pico SDK 2.3.1

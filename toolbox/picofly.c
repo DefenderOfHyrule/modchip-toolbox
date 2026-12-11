@@ -52,6 +52,8 @@
 
 #include "gfx/tui.h"
 #include "picofly.h"
+#include "picofly_image.h"
+#include "picofly_flasher_blob.h"
 
 // internal helpers
 
@@ -83,15 +85,7 @@ static int _picofly_write_cmd(u32 opcode, u32 arg0, u32 arg1)
     return 0;
 }
 
-/**
- * _picofly_write_fw, write firmware binary to BOOT0 starting at sector 2.
- *
- * @fw   : pointer to firmware data
- * @size : firmware size in bytes (will be rounded up to a sector boundary)
- *
- * returns 0 on success, non zero on failure.
- */
-static int _picofly_write_fw(const u8 *fw, u32 size)
+static int _picofly_write_blob(u32 start_sector, const u8 *fw, u32 size)
 {
     /* round size up to the next sector boundary. */
     u32 sectors = (size + PICOFLY_SECTOR_SZ - 1) / PICOFLY_SECTOR_SZ;
@@ -111,9 +105,6 @@ static int _picofly_write_fw(const u8 *fw, u32 size)
     memset(buf, 0xFF, aligned_size);     /* pad with 0xFF (erased flash value) */
     memcpy(buf, fw, size);
 
-    /* firmware starts at PICOFLY_FW_START_SECTOR (sector 2) of BOOT0. */
-    u32 start_sector = PICOFLY_FW_START_SECTOR;
-
     u32 sectors_remaining = sectors;
     u32 offset = 0;
 
@@ -124,7 +115,7 @@ static int _picofly_write_fw(const u8 *fw, u32 size)
 
         if (!sdmmc_storage_write(&emmc_storage, start_sector + offset, chunk, buf + offset * PICOFLY_SECTOR_SZ))
         {
-            gfx_printf("%kFirmware write failed at sector %d!\n%k",
+            gfx_printf("%kBOOT0 write failed at sector %d!\n%k",
                        0xFFFF0000, start_sector + offset, 0xFFCCCCCC);
             free(buf);
             return 1;
@@ -139,6 +130,49 @@ static int _picofly_write_fw(const u8 *fw, u32 size)
     }
 
     tui_pbar(0, gfx_con.y, 100, 0xFFFF9600, 0xFF551500);
+    free(buf);
+    return 0;
+}
+
+/**
+ * _picofly_write_fw, write firmware binary to BOOT0 starting at sector 2.
+ *
+ * @fw   : pointer to firmware data
+ * @size : firmware size in bytes (will be rounded up to a sector boundary)
+ *
+ * returns 0 on success, non zero on failure.
+ */
+static int _picofly_write_fw(const u8 *fw, u32 size)
+{
+    return _picofly_write_blob(PICOFLY_FW_START_SECTOR, fw, size);
+}
+
+static int _picofly_verify_blob(u32 start_sector, const u8 *data, u32 size)
+{
+    u32 sectors = (size + PICOFLY_SECTOR_SZ - 1) / PICOFLY_SECTOR_SZ;
+    u8 *buf = (u8 *)malloc(64 * PICOFLY_SECTOR_SZ);
+    if (!buf)
+        return 1;
+
+    u32 done = 0;
+    while (done < sectors)
+    {
+        u32 chunk = sectors - done < 64 ? sectors - done : 64;
+        if (!sdmmc_storage_read(&emmc_storage, start_sector + done, chunk, buf))
+        {
+            free(buf);
+            return 1;
+        }
+        u32 bytes = chunk * PICOFLY_SECTOR_SZ;
+        u32 off = done * PICOFLY_SECTOR_SZ;
+        u32 cmp = (size - off) < bytes ? (size - off) : bytes;
+        if (memcmp(buf, data + off, cmp))
+        {
+            free(buf);
+            return 1;
+        }
+        done += chunk;
+    }
     free(buf);
     return 0;
 }
@@ -241,6 +275,123 @@ int picofly_update_fw(void)
 cleanup:
     sdmmc_storage_end(&emmc_storage);
     free(fw);
+    return res;
+}
+
+int picofly_full_flash(void)
+{
+    int res = 1;
+    u8 *uf2 = NULL, *img = NULL;
+    const u8 *flasher = picofly_flasher_bin;
+    u32 flasher_size = picofly_flasher_bin_len;
+    u32 uf2_size = 0;
+    uint32_t img_size = 0;
+    const char *err = "";
+    pf_job job;
+    pf_val val;
+
+    gfx_printf("Mounting SD card...\n");
+    if (!sd_mount())
+    {
+        gfx_printf("%kFailed to mount SD card!\n%k", 0xFFFF0000, 0xFFCCCCCC);
+        return 1;
+    }
+    uf2 = sd_file_read("firmware.uf2", &uf2_size);
+    sd_end();
+
+    if (!uf2)
+    {
+        gfx_printf("%kfirmware.uf2 not found on SD card!\n%k", 0xFFFF0000, 0xFFCCCCCC);
+        goto out;
+    }
+    if (uf2_size > PF_UF2_MAX_SIZE)
+    {
+        gfx_printf("%kfirmware.uf2 is too large!\n%k", 0xFFFF0000, 0xFFCCCCCC);
+        goto out;
+    }
+    if (pf_flasher_check(flasher, flasher_size, &err))
+    {
+        gfx_printf("%k%s\n%k", 0xFFFF0000, err, 0xFFCCCCCC);
+        goto out;
+    }
+
+    img = (u8 *)malloc(PF_IMAGE_MAX);
+    if (!img)
+    {
+        gfx_printf("%kOut of memory!\n%k", 0xFFFF0000, 0xFFCCCCCC);
+        goto out;
+    }
+    if (pf_uf2_to_image(uf2, uf2_size, img, &img_size, &err))
+    {
+        gfx_printf("%k%s\n%k", 0xFFFF0000, err, 0xFFCCCCCC);
+        goto out;
+    }
+    free(uf2);
+    uf2 = NULL;
+
+    int e = pf_image_validate(img, img_size, &val);
+    if (e)
+    {
+        gfx_printf("%kImage rejected: %s\n%k", 0xFFFF0000, pf_err_str(e), 0xFFCCCCCC);
+        goto out;
+    }
+
+    gfx_printf("Image  : %d bytes (busk + usk)\n", img_size);
+    gfx_printf("usk    : %d bytes, CRC 0x%08X\n", val.slot_size, val.slot_crc);
+    gfx_printf("Flasher: %d bytes\n\n", flasher_size);
+    gfx_printf("%kThis rewrites the modchip bootloader (busk), the\n", 0xFFFFDD00);
+    gfx_printf("training data and the fuse counter.\n");
+    gfx_printf("After rebooting, do NOT power off or remove the\n");
+    gfx_printf("battery while the modchip LED is blue (about\n");
+    gfx_printf("15 s). The LED turns green when it is done.%k\n\n", 0xFFCCCCCC);
+    gfx_printf("Press Power/A/B to stage or VOL/a DPAD button to cancel...\n");
+
+    msleep(500);
+    u32 btn = btn_wait_with_jc();
+    if (btn & (BTN_VOL_UP | BTN_VOL_DOWN))
+    {
+        gfx_printf("Cancelled.\n");
+        res = 0;
+        goto out;
+    }
+
+    pf_job_build(&job, img, img_size);
+
+    gfx_printf("\nInitialising eMMC...\n");
+    emmc_initialize(false);
+    sdmmc_storage_set_mmc_partition(&emmc_storage, EMMC_BOOT0);
+
+    gfx_printf("Staging image...\n");
+    if (_picofly_write_blob(PF_STAGE_IMAGE_SECTOR, img, img_size))
+        goto cleanup;
+    gfx_printf("\nStaging flasher...\n");
+    if (_picofly_write_blob(PF_STAGE_FLASHER_SECTOR, flasher, flasher_size))
+        goto cleanup;
+    if (_picofly_write_blob(PF_STAGE_JOB_SECTOR, (const u8 *)&job, sizeof(job)))
+        goto cleanup;
+
+    gfx_printf("\nVerifying...\n");
+    if (_picofly_verify_blob(PF_STAGE_IMAGE_SECTOR, img, img_size) ||
+        _picofly_verify_blob(PF_STAGE_FLASHER_SECTOR, flasher, flasher_size) ||
+        _picofly_verify_blob(PF_STAGE_JOB_SECTOR, (const u8 *)&job, sizeof(job)))
+    {
+        gfx_printf("%kStaged data does not read back correctly!\n%k", 0xFFFF0000, 0xFFCCCCCC);
+        goto cleanup;
+    }
+
+    u32 flasher_sectors = (flasher_size + PICOFLY_SECTOR_SZ - 1) / PICOFLY_SECTOR_SZ;
+    gfx_printf("Sending flasher install command...\n");
+    if (_picofly_write_cmd(PICOFLY_OPCODE_FW_CMD, PF_STAGE_FLASHER_SECTOR, flasher_sectors))
+        goto cleanup;
+
+    gfx_printf("%kFull flash staged successfully!\n%k", 0xFF00FF00, 0xFFCCCCCC);
+    res = 0;
+
+cleanup:
+    sdmmc_storage_end(&emmc_storage);
+out:
+    free(uf2);
+    free(img);
     return res;
 }
 

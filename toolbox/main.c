@@ -597,6 +597,25 @@ void picofly_fw_update_menu(void *param)
 	btn_wait_with_jc();
 }
 
+void picofly_full_flash_menu(void *param)
+{
+	gfx_clear_partial_grey(0x1B, 0, 704);
+	gfx_con_setpos(0, 0);
+
+	gfx_printf("Picofly FULL Flash (firmware.uf2)\n\n");
+	gfx_printf("Place firmware.uf2 in the root of the SD card.\n");
+	gfx_printf("Back up the SD loader first.\n\n");
+
+	if (picofly_full_flash())
+		gfx_printf("\n%kFull flash was NOT staged.\n%k", 0xFFFF0000, 0xFFCCCCCC);
+	else
+		gfx_printf("Reboot the console now to run the flash.\n");
+
+	gfx_printf("\nPress any key...\n");
+	msleep(500);
+	btn_wait_with_jc();
+}
+
 void picofly_fw_rollback_menu(void *param)
 {
 	gfx_clear_partial_grey(0x1B, 0, 704);
@@ -805,6 +824,7 @@ ment_t ment_picofly[] = {
 	MDEF_HANDLER("Info", picofly_fw_info_menu),
 	MDEF_HANDLER("Update (update.bin)", picofly_fw_update_menu),
 	MDEF_HANDLER("Rollback", picofly_fw_rollback_menu),
+	MDEF_HANDLER("Full flash (firmware.uf2)", picofly_full_flash_menu),
 	MDEF_CAPTION("", 0xFF5E95BC),
     MDEF_CAPTION("--- SD Loader ------------------------------", 0xFF7FFFFF),
     MDEF_HANDLER("Backup", picofly_sdloader_backup_menu),

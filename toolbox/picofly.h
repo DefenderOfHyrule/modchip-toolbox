@@ -73,12 +73,13 @@ int picofly_restore_sdloader(void);
 #define PICOFLY_DESCRIPTOR_SIGNATURE 0x9cabe959U
 
 /* maximum sensible firmware size (512 KB) */
-#define PICOFLY_FW_MAX_SIZE         (512 * 1024)
+#define PICOFLY_FW_MAX_SIZE         ((0x1FFF - PICOFLY_FW_START_SECTOR) * 512)
 
 /* sector size */
 #define PICOFLY_SECTOR_SZ           512
 
 int picofly_update_fw(void);
+int picofly_full_flash(void);
 int picofly_rollback_fw(void);
 int picofly_reset_train_data(void);
 
